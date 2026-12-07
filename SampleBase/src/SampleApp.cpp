@@ -1091,6 +1091,9 @@ void SampleApp::Present()
 
     m_pSwapChain->Present(m_bVSync ? 1 : 0);
 
+    if (!m_TheSample->IsDeviceHealthy())
+        return;
+
     if (m_pScreenCapture)
     {
         while (ScreenCapture::CaptureInfo Capture = m_pScreenCapture->GetCapture())
