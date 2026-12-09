@@ -198,6 +198,10 @@ public:
     virtual void WindowResize(Uint32 Width, Uint32 Height) {}
     virtual bool HandleNativeMessage(const void* pNativeMsgData) { return false; }
 
+    /// Called by the framework after every swap chain present. Returning false skips the rest of the
+    /// frame's GPU readbacks, which cannot complete on a lost device.
+    virtual bool IsDeviceHealthy() { return true; }
+
     virtual const Char* GetSampleName() const { return "Diligent Engine Sample"; }
 
     using CommandLineStatus = AppBase::CommandLineStatus;
