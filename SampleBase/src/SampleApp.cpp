@@ -519,7 +519,16 @@ void SampleApp::InitializeDiligentEngine(const NativeWindow* pWindow)
     QueryDesc gpu_timestamp;
     gpu_timestamp.Name = "GPU Timestamp Query";
     gpu_timestamp.Type = QUERY_TYPE_DURATION;
-    m_pDevice->CreateQuery(gpu_timestamp, &m_pGPUTimeStampQuery);
+    for (GPUTimeQuery& Query : m_GPUTimeQueries)
+    {
+        Query.Pending = false;
+        Query.Frame = 0;
+        m_pDevice->CreateQuery(gpu_timestamp, &Query.Query);
+    }
+    m_NextGPUTimeQueryIndex = 0;
+    m_CurrentGPUTimeQueryIndex = GPU_TIME_QUERY_COUNT;
+    m_GPUTimeQueryFrame = 0;
+    m_LastReportedGPUTimeQueryFrame = 0;
 }
 
 void SampleApp::InitializeSample()
@@ -899,12 +908,25 @@ void SampleApp::Update(double CurrTime, double ElapsedTime)
 
 void SampleApp::Render()
 {
+    m_CurrentGPUTimeQueryIndex = GPU_TIME_QUERY_COUNT;
+
     if (m_NumImmediateContexts == 0 || !m_pSwapChain)
         return;
 
     IDeviceContext* pCtx = GetImmediateContext();
     pCtx->ClearStats();
-    pCtx->BeginQuery(m_pGPUTimeStampQuery);
+    for (Uint32 Offset = 0; Offset < GPU_TIME_QUERY_COUNT; ++Offset)
+    {
+        const Uint32 Index = (m_NextGPUTimeQueryIndex + Offset) % GPU_TIME_QUERY_COUNT;
+        if (m_GPUTimeQueries[Index].Pending)
+            continue;
+
+        m_CurrentGPUTimeQueryIndex = Index;
+        m_NextGPUTimeQueryIndex = (Index + 1) % GPU_TIME_QUERY_COUNT;
+        m_GPUTimeQueries[Index].Frame = ++m_GPUTimeQueryFrame;
+        pCtx->BeginQuery(m_GPUTimeQueries[Index].Query);
+        break;
+    }
 
     ITextureView* pRTV = m_pSwapChain->GetCurrentBackBufferRTV();
     ITextureView* pDSV = m_pSwapChain->GetDepthBufferDSV();
@@ -1087,7 +1109,13 @@ void SampleApp::Present()
         }
     }
 
-    pCtx->EndQuery(m_pGPUTimeStampQuery);
+    if (m_CurrentGPUTimeQueryIndex < GPU_TIME_QUERY_COUNT)
+    {
+        GPUTimeQuery& Query = m_GPUTimeQueries[m_CurrentGPUTimeQueryIndex];
+        pCtx->EndQuery(Query.Query);
+        Query.Pending = true;
+        m_CurrentGPUTimeQueryIndex = GPU_TIME_QUERY_COUNT;
+    }
 
     m_pSwapChain->Present(m_bVSync ? 1 : 0);
 
@@ -1129,19 +1157,30 @@ void SampleApp::Present()
         }
     }
 
-    while (m_pGPUTimeStampQuery->GetData(&m_GPUTimeStamp, sizeof(QueryDataTimestamp)) == false)
+    // GPU timing is diagnostic only; never stall the frame waiting for a result.
+    for (GPUTimeQuery& Query : m_GPUTimeQueries)
     {
-        //std::cout<<"Waiting for GPU Query to complete\n";
-    };
+        if (!Query.Pending)
+            continue;
+
+        QueryDataDuration TimeStamp{};
+        if (!Query.Query->GetData(&TimeStamp, sizeof(TimeStamp)))
+            continue;
+
+        Query.Pending = false;
+        if (Query.Frame <= m_LastReportedGPUTimeQueryFrame)
+            continue;
+
+        m_LastReportedGPUTimeQueryFrame = Query.Frame;
+        m_RenderPerfStats.gpu_frame_time_ms = ((double)TimeStamp.Duration / (double)TimeStamp.Frequency) * 1000.0;
+        m_AppPerfStats.gpu_time_ms = m_RenderPerfStats.gpu_frame_time_ms;
+    }
 
     DeviceContextStats stats = pCtx->GetStats();
 
     m_RenderPerfStats.draw_calls            = stats.CommandCounters.Draw + stats.CommandCounters.DrawMesh + stats.CommandCounters.MultiDraw;
     m_RenderPerfStats.index_draw_calls      = stats.CommandCounters.DrawIndexed + stats.CommandCounters.DrawIndexedIndirect + stats.CommandCounters.DrawIndirect + stats.CommandCounters.DrawMeshIndirect + stats.CommandCounters.MultiDrawIndexed;
     m_RenderPerfStats.triangles_rendered    = stats.GetTotalTriangleCount();
-    m_RenderPerfStats.gpu_frame_time_ms     = ((double)m_GPUTimeStamp.Duration / (double)m_GPUTimeStamp.Frequency) * 1000.0;
-    // Copy our stats over for the title bar
-    m_AppPerfStats.gpu_time_ms              = m_RenderPerfStats.gpu_frame_time_ms;
     //std::cout << "Triangles: " << m_RenderPerfStats.triangles_rendered << " DrawCalls: "<< m_RenderPerfStats.draw_calls << " IndexDrawCalls: " << m_RenderPerfStats.index_draw_calls << std::endl;
 }
 
