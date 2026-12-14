@@ -247,14 +247,10 @@ void SampleApp::InitializeDiligentEngine(const NativeWindow* pWindow)
             EngineCI.AdapterId = FindAdapter(pFactoryD3D11, EngineCI.GraphicsAPIVersion, m_AdapterAttribs);
             m_TheSample->ModifyEngineInitInfo({pFactoryD3D11, m_DeviceType, EngineCI, m_SwapChainInitDesc});
 
-            if (m_AdapterType != ADAPTER_TYPE_SOFTWARE && EngineCI.AdapterId != DEFAULT_ADAPTER_ID)
-            {
-                // Display mode enumeration fails with error for software adapter
-                Uint32 NumDisplayModes = 0;
-                pFactoryD3D11->EnumerateDisplayModes(EngineCI.GraphicsAPIVersion, EngineCI.AdapterId, 0, TEX_FORMAT_RGBA8_UNORM_SRGB, NumDisplayModes, nullptr);
-                m_DisplayModes.resize(NumDisplayModes);
-                pFactoryD3D11->EnumerateDisplayModes(EngineCI.GraphicsAPIVersion, EngineCI.AdapterId, 0, TEX_FORMAT_RGBA8_UNORM_SRGB, NumDisplayModes, m_DisplayModes.data());
-            }
+            m_DisplayModesAdapterId  = EngineCI.AdapterId;
+            m_DisplayModesAPIVersion = EngineCI.GraphicsAPIVersion;
+            // Display mode enumeration fails with error for software adapter
+            m_DisplayModesInitialized = m_AdapterType == ADAPTER_TYPE_SOFTWARE || EngineCI.AdapterId == DEFAULT_ADAPTER_ID;
 
             NumImmediateContexts = std::max(1u, EngineCI.NumImmediateContexts);
             ppContexts.resize(size_t{NumImmediateContexts} + size_t{EngineCI.NumDeferredContexts});
@@ -305,14 +301,10 @@ void SampleApp::InitializeDiligentEngine(const NativeWindow* pWindow)
 
             m_TheSample->ModifyEngineInitInfo({pFactoryD3D12, m_DeviceType, EngineCI, m_SwapChainInitDesc});
 
-            if (m_AdapterType != ADAPTER_TYPE_SOFTWARE && EngineCI.AdapterId != DEFAULT_ADAPTER_ID)
-            {
-                // Display mode enumeration fails with error for software adapter
-                Uint32 NumDisplayModes = 0;
-                pFactoryD3D12->EnumerateDisplayModes(EngineCI.GraphicsAPIVersion, EngineCI.AdapterId, 0, TEX_FORMAT_RGBA8_UNORM_SRGB, NumDisplayModes, nullptr);
-                m_DisplayModes.resize(NumDisplayModes);
-                pFactoryD3D12->EnumerateDisplayModes(EngineCI.GraphicsAPIVersion, EngineCI.AdapterId, 0, TEX_FORMAT_RGBA8_UNORM_SRGB, NumDisplayModes, m_DisplayModes.data());
-            }
+            m_DisplayModesAdapterId  = EngineCI.AdapterId;
+            m_DisplayModesAPIVersion = EngineCI.GraphicsAPIVersion;
+            // Display mode enumeration fails with error for software adapter
+            m_DisplayModesInitialized = m_AdapterType == ADAPTER_TYPE_SOFTWARE || EngineCI.AdapterId == DEFAULT_ADAPTER_ID;
 
             NumImmediateContexts = std::max(1u, EngineCI.NumImmediateContexts);
             ppContexts.resize(NumImmediateContexts + EngineCI.NumDeferredContexts);
@@ -533,26 +525,6 @@ void SampleApp::InitializeDiligentEngine(const NativeWindow* pWindow)
 
 void SampleApp::InitializeSample()
 {
-#if PLATFORM_WIN32
-    if (!m_DisplayModes.empty())
-    {
-        const HWND hDesktop = GetDesktopWindow();
-
-        RECT rc;
-        GetWindowRect(hDesktop, &rc);
-        Uint32 ScreenWidth  = static_cast<Uint32>(rc.right - rc.left);
-        Uint32 ScreenHeight = static_cast<Uint32>(rc.bottom - rc.top);
-        for (int i = 0; i < static_cast<int>(m_DisplayModes.size()); ++i)
-        {
-            if (ScreenWidth == m_DisplayModes[i].Width && ScreenHeight == m_DisplayModes[i].Height)
-            {
-                m_SelectedDisplayMode = i;
-                break;
-            }
-        }
-    }
-#endif
-
     const SwapChainDesc& SCDesc = m_pSwapChain->GetDesc();
 
     m_MaxFrameLatency = SCDesc.BufferCount;
@@ -586,6 +558,58 @@ void SampleApp::UpdateAdaptersDialog()
     ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Adapters", nullptr, ImGuiWindowFlags_NoResize))
     {
+#if D3D11_SUPPORTED || D3D12_SUPPORTED
+        // Begin can return true for a collapsed window while it auto-fits.
+        if (!m_DisplayModesInitialized && !ImGui::IsWindowCollapsed())
+        {
+            m_DisplayModesInitialized = true;
+            auto EnumerateDisplayModes = [this](auto* pFactory) {
+                Uint32 NumDisplayModes = 0;
+                pFactory->EnumerateDisplayModes(m_DisplayModesAPIVersion, m_DisplayModesAdapterId, 0, TEX_FORMAT_RGBA8_UNORM_SRGB, NumDisplayModes, nullptr);
+                if (NumDisplayModes > 0)
+                {
+                    m_DisplayModes.resize(NumDisplayModes);
+                    pFactory->EnumerateDisplayModes(m_DisplayModesAPIVersion, m_DisplayModesAdapterId, 0, TEX_FORMAT_RGBA8_UNORM_SRGB, NumDisplayModes, m_DisplayModes.data());
+                    m_DisplayModes.resize(NumDisplayModes);
+                }
+            };
+            switch (m_DeviceType)
+            {
+#    if D3D11_SUPPORTED
+                case RENDER_DEVICE_TYPE_D3D11:
+                    EnumerateDisplayModes(static_cast<IEngineFactoryD3D11*>(m_pEngineFactory.RawPtr()));
+                    break;
+#    endif
+#    if D3D12_SUPPORTED
+                case RENDER_DEVICE_TYPE_D3D12:
+                    EnumerateDisplayModes(static_cast<IEngineFactoryD3D12*>(m_pEngineFactory.RawPtr()));
+                    break;
+#    endif
+                default:
+                    break;
+            }
+
+#    if PLATFORM_WIN32
+            if (!m_DisplayModes.empty())
+            {
+                const HWND hDesktop = GetDesktopWindow();
+
+                RECT rc;
+                GetWindowRect(hDesktop, &rc);
+                Uint32 ScreenWidth  = static_cast<Uint32>(rc.right - rc.left);
+                Uint32 ScreenHeight = static_cast<Uint32>(rc.bottom - rc.top);
+                for (int i = 0; i < static_cast<int>(m_DisplayModes.size()); ++i)
+                {
+                    if (ScreenWidth == m_DisplayModes[i].Width && ScreenHeight == m_DisplayModes[i].Height)
+                    {
+                        m_SelectedDisplayMode = i;
+                        break;
+                    }
+                }
+            }
+#    endif
+        }
+#endif
         if (m_AdapterAttribs.Type != ADAPTER_TYPE_UNKNOWN)
         {
             ImGui::TextDisabled("Adapter: %s (%d MB)", m_AdapterAttribs.Description, static_cast<int>(m_AdapterAttribs.Memory.LocalMemory >> 20));
@@ -1118,6 +1142,9 @@ void SampleApp::Present()
     }
 
     m_pSwapChain->Present(m_bVSync ? 1 : 0);
+
+    if (!m_TheSample->IsDeviceHealthy())
+        return;
 
     if (m_pScreenCapture)
     {
