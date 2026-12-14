@@ -136,6 +136,9 @@ protected:
     RefCntAutoPtr<ISwapChain>                  m_pSwapChain;
     GraphicsAdapterInfo                        m_AdapterAttribs;
     std::vector<DisplayModeAttribs>            m_DisplayModes;
+    Uint32                                     m_DisplayModesAdapterId = DEFAULT_ADAPTER_ID;
+    Version                                    m_DisplayModesAPIVersion;
+    bool                                       m_DisplayModesInitialized = true;
 
     std::unique_ptr<SampleBase> m_TheSample;
 
