@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <array>
 #include <vector>
 #include <string>
 #include <memory>
@@ -185,10 +186,21 @@ protected:
     int             m_GoldenImgPixelTolerance = 0;
     int             m_ExitCode                = 0;
 
+    static constexpr Uint32 GPU_TIME_QUERY_COUNT = 4;
+    struct GPUTimeQuery
+    {
+        RefCntAutoPtr<IQuery> Query;
+        Uint64 Frame = 0;
+        bool Pending = false;
+    };
+
     AppPerfStats    m_AppPerfStats;
 	RenderPerfStats m_RenderPerfStats;
-    RefCntAutoPtr<IQuery> m_pGPUTimeStampQuery;
-    QueryDataDuration m_GPUTimeStamp;
+    std::array<GPUTimeQuery, GPU_TIME_QUERY_COUNT> m_GPUTimeQueries;
+    Uint32 m_NextGPUTimeQueryIndex = 0;
+    Uint32 m_CurrentGPUTimeQueryIndex = GPU_TIME_QUERY_COUNT;
+    Uint64 m_GPUTimeQueryFrame = 0;
+    Uint64 m_LastReportedGPUTimeQueryFrame = 0;
 };
 
 } // namespace Diligent
